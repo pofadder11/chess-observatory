@@ -1,0 +1,121 @@
+# Chess Observatory
+
+Independent, post-game chess analytics for **ttauell**. This project is not affiliated with Chess.com. It uses public completed-game data only; never consult the engine for an ongoing game.
+
+The archive is preloaded with **43 real rapid games** from the December 2026 PGN supplied by the player, analysed with **Stockfish 17.1 Lite WASM, 30,000 nodes per position**. The last two rapid games are included but can be excluded in the dashboard. Only the rapid games are included in this public repository. No fabricated evaluations are used.
+
+## Quick start (macOS / Linux)
+
+Install Python 3.10+ and Node.js 20+ (22 recommended). In Terminal, enter this folder:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+npm ci --ignore-scripts
+python evaluator.py serve --user ttauell --categories rapid
+```
+
+Open http://127.0.0.1:8765 in your browser. The dashboard remains private on your computer. Keep the terminal running while you want automatic updates; Ctrl+C stops the server.
+
+The Node dependency downloads the Stockfish package (~140 MB compressed), which is why the initial install may take a minute. The project uses its single-threaded Lite WASM engine, pinned to 17.1. Stockfish is GPL-licensed; its package is installed from npm and is not redistributed in this archive. You can use native Stockfish with `--engine "/path/to/stockfish"`, but compare matching analysis profiles when you change engine or node budget.
+
+Windows PowerShell: replace the virtual environment activation with `.\.venv\Scripts\Activate.ps1` (if needed, run `.\.venv\Scripts\python.exe` directly). Everything else is the same.
+
+### View immediately, no engine install
+
+The initial archive and interface are already present: only Python is needed to serve the existing HTML and data using:
+
+```bash
+python3 -m http.server 8765 --bind 127.0.0.1 --directory web
+```
+
+Open http://127.0.0.1:8765. This viewer cannot automatically fetch or analyse new games. A self-contained local snapshot can also be generated with `python make_snapshot.py` and opened directly in a desktop browser.
+
+### Sync behaviour
+
+The full service fetches the current and previous calendar month's completed games through the documented public endpoint:
+
+`https://api.chess.com/pub/player/ttauell/games/YYYY/MM`
+
+It checks immediately on launch, then every 300 seconds. There is no documented PubAPI game-ended webhook. New results depend on Chess.com's archive update/cache timing; not guaranteed to appear immediately. Sync occurs from a local service or scheduled GitHub Actions, not by accessing a live game. On API failures, existing archived evaluations remain available and sync status reports the error. The build environment received a Chess.com HTTP challenge/403 when probing the public endpoint; live sync therefore needs confirmation from your own network. No scraping, authentication, or anti-bot workarounds are implemented.
+
+Optional contact in User-Agent (recommended for API operation):
+
+```bash
+export CHESS_CONTACT="your-email@example.com"
+python evaluator.py serve --user ttauell --interval 300
+```
+
+Set `--interval 900` for 15-minute checks, `--months 6` to backfill more months, `--categories rapid,blitz` to add blitz, and `--port 8766` to change the dashboard port. Avoid extremely frequent polling. Manual `Sync now` is available on the local full service. The dashboard automatically checks its data every 30 seconds.
+
+### Import / sync manually
+
+```bash
+python evaluator.py import --pgn imports/ChessCom_ttauell_202612.pgn
+python evaluator.py sync --user ttauell --months 2
+python evaluator.py sync --user ttauell --months 12 --categories rapid
+python evaluator.py serve --offline
+```
+
+Each completed game is keyed by its PGN game link (or an immutable PGN content hash if absent), and new archives are idempotent. To intentionally reanalyse, use `--force` with a one-off import or sync. Don't use force with the polling service. For higher-quality analysis, increase `--nodes` (e.g. 200000) and explicitly reanalyse old files; the dashboard separates profiles and does not mix different engine configurations by default. The default is a practical, relatively shallow fixed-node search; it may miss deeper tactics. Existing game data is not overwritten unless forced.
+
+## Optional unattended GitHub setup
+
+The supplied `.github/workflows/sync.yml` checks for new games hourly (at minute 23 UTC), analyses missing games, and commits the updated data. It can be triggered manually. Create a **private** GitHub repository and push this entire folder including dotfiles. Under Settings > Actions > General, allow workflow read/write permissions if necessary. Then open Actions > Refresh completed-game analyses > Run workflow. Set a repository variable `CHESS_CONTACT` if you want an identifiable API contact.
+
+GitHub Free private repositories have an included monthly compute allowance, so monitor Actions usage. Public standard runners are free, but the repository and your analysis would then be public. The schedule is subject to Actions delays, API availability, and account limits; this is not a real-time webhook. A workflow that encounters API or engine errors commits the status and marks the run failed. The previous good analysis remains available.
+
+**Hosted dashboard:** This public repository is configured to publish the `web` directory through GitHub Pages after each sync. Enable Settings > Pages > Source: GitHub Actions and trigger the workflow. The dashboard and the game analysis are public. Private Pages availability depends on your GitHub plan. With a private repo, keep the dashboard local (pull the newest changes and serve the web folder) or choose a private hosting alternative. The public repository includes the automated workflow.
+
+## What the dashboard measures
+
+**Progress page**
+- Filter player, side, time-control category, exact clock, engine profile, sample size and exclude latest two games.
+- Accuracy and rating history, rolling 10-game averages, serious error rate normalised to 40 moves.
+- Opening/middlegame/endgame accuracy, recent 10 vs preceding 10.
+- Game-specific error indicator frequency and improvement/regression deltas; sustained lead and later deterioration.
+- Searchable archive and both game-level and move-level CSV exports.
+
+**Game inspection page**
+- FEN-derived board, move navigation, board flip, before/after position.
+- Engine evaluation for every move, from your perspective. Click the graph or a move row. Charts cap extreme values at ±8 pawn units for legibility; exact evaluation and mate scores appear in the move detail.
+- Actual and preferred move, engine principal variation and likely continuation, estimated per-move accuracy, expected-score loss, phase, clock and time spent when PGN clock data is present.
+- Critical moments, accurate forcing moves and a training suggestion based on the most frequent heuristic indicator; click any to inspect the original position.
+- Original game link.
+
+### Interpretation and limitations
+
+For Stockfish centipawns c from the **moving side's** perspective, the custom expected-score curve is E(c) = 100/(1+exp(-c/250)). Mate scores become ±10000 cp internally. Loss L = max(0, E(before) - E(after)); if the played move is the engine's preferred move, loss = 0. Estimated move accuracy = 100*exp(-L/35). Game accuracy = arithmetic mean of the player's move accuracies. These are original transparent metrics, not Chess.com's proprietary scores and not empirically calibrated win probabilities. A finite node budget can make neighboring evaluations disagree. ACPL uses engine centipawn loss capped at 1000 per move.
+
+Move quality bands: Precise <1 pp loss, Sound 1–<5, Slip 5–<12, Major 12–<25, Critical ≥25. Error rates are per 40 own moves, not per game. A move can have multiple tags.
+Heuristic tags:
+- Material exposed: the engine's immediate continuation captures an enemy non-pawn.
+- King under immediate pressure: the engine's immediate continuation checks the mover's king.
+- Missed forcing opportunity: the preferred move was a check/capture while the actual move caused meaningful evaluation loss.
+- Mate threat/missed mate: the search finds otherwise avoidable mate or a missed positive mate line.
+- Pawn advance under pressure: a non-capturing pawn move caused meaningful loss.
+- Low clock: tagged loss with less than 30 seconds remaining.
+- Non-forcing positional error: significant loss without another explanatory positional/tactical tag.
+- Accurate forcing/quiet move: an evaluation loss below 1 pp, split by actual check/capture.
+
+These are evidence indicators, not a chess coach's verified explanation. A tag can represent an intermediate capture rather than a net loss. The engine cannot infer motivation or thoughts. The recent/prior comparison is descriptive and not a hypothesis test; rating, opponent strength, controls, and styles change. Phase assignment is a simple move/material heuristic. A sustained lead is +1.5 or more after two consecutive own moves; lead lost means a later own-move evaluation was below zero. Rating shown is the archived pre-game rating, not a live profile rating. All date displays are converted from recorded UTC to the browser's operating timezone.
+
+## Project structure
+
+- `evaluator.py` — API/PGN ingestion, legal replay, UCI engine, metrics, idempotent JSON storage, CSV.
+- `server.py` — local HTTP dashboard + background poller.
+- `web/index.html`, `web/style.css`, `web/app.js` — original responsive analytics interface, no external UI dependencies.
+- `web/data/index.json`, `web/data/games/*.json`, `web/data/games.csv`, `web/data/moves.csv` — persistent portable archive and export.
+- `imports/` — user-supplied PGNs.
+- `.github/workflows/sync.yml` — optional unattended updater.
+- `tests/` — verification scripts.
+
+To erase the analysis, back up then remove web/data/games and run `python evaluator.py index`. Keep your archive folder private. No cloud, paid subscription, account password, or Google API key is required for the local version. If you want to analyse the data in Google Sheets, import the CSV; Sheets is not the computation engine.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests
+node --check web/app.js
+```
