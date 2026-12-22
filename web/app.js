@@ -132,11 +132,11 @@ function moments(el,ids,weak){
  const rs=ids.map(p=>current.moves[p-1]).filter(Boolean);el.innerHTML=rs.map(r=>'<div class="moment"><div><strong>'+r.number+(r.side==='white'?'. ':'... ')+esc(r.san)+' · '+(weak?fmt(r.loss)+' pp lost':fmt(r.accuracy)+'% accuracy')+'</strong><p>'+esc(r.tags.map(t=>db.tags[t]||t).join(' · '))+'</p>'+(weak?'<p>Preferred: '+esc(r.best)+'</p>':'')+'</div><button class="secondary" data-ply="'+r.ply+'">Inspect</button></div>').join('')||'<p class="empty">'+(weak?'No moves exceeded the slip threshold.':'No precise forcing moves tagged in this game.')+'</p>';
  el.querySelectorAll('button').forEach(b=>b.onclick=()=>{ply=Number(b.dataset.ply);showBefore=true;showPosition();$('board').scrollIntoView({block:'nearest',behavior:'smooth'})});
 }
-async function openGame(id){
+async function openGame(id,inspectPly=0){
  if(!id)return;
  const seq=++requestSeq;selectedId=id;$('review-loading').classList.remove('hidden');$('review-loading').textContent='Loading game…';$('review-content').classList.add('hidden');
  try{const response=await fetch('data/games/'+encodeURIComponent(id)+'.json',{cache:'no-store'});if(!response.ok)throw Error('Game unavailable');const payload=await response.json();if(seq!==requestSeq)return;current=payload;
- const g=current.summary;ply=0;showBefore=false;flipped=false;$('game-select').value=id;
+ const g=current.summary;ply=Math.max(0,Math.min(current.moves.length,inspectPly||0));showBefore=ply>0;flipped=false;$('game-select').value=id;
  $('review-subtitle').textContent=date(g)+' · '+g.username+' ('+(g.rating??'—')+') as '+g.color+' vs '+g.opponent+' ('+(g.opponent_rating??'—')+') · '+g.time_control+' · '+g.opening;
  $('review-kpis').innerHTML=metric('Result',result(g),g.termination,g.score===1?'positive':g.score===0?'negative':'')+metric('Your accuracy',fmt(g.accuracy)+'%','Opponent '+fmt(g.opponent_accuracy)+'%')+metric('Major errors',major(g),'Critical '+(g.grades.Critical||0)+' · slips '+(g.grades.Slip||0))+metric('Avg. centipawn loss',fmt(g.acpl,0),'Capped at 1000 per move');
  $('review-loading').classList.add('hidden');$('review-content').classList.remove('hidden');rows();phaseBars($('review-phases'),[g],[]);moments($('critical'),g.critical,true);moments($('strengths'),g.strengths,false);const precise=g.grades.Precise||0,sound=g.grades.Sound||0;const strongPhase=Object.entries(g.phase_accuracy).filter(([k,v])=>v!=null).sort((a,b)=>b[1]-a[1])[0];$('strengths').insertAdjacentHTML('afterbegin','<div class="insight">'+esc(precise+' precise and '+sound+' sound moves out of '+g.own_moves+'. '+(strongPhase?'Highest phase accuracy: '+strongPhase[0]+' ('+pct(strongPhase[1])+').':''))+'</div>');
@@ -146,28 +146,45 @@ async function openGame(id){
  $('source-game').hidden=!/^https:\/\/www\.chess\.com\//.test(g.link);$('source-game').href=$('source-game').hidden?'#':g.link;showPosition();
  }catch(e){if(seq===requestSeq)$('review-loading').textContent='Could not open game: '+e.message;}
 }
-function navigate(){
- let path=location.hash.slice(1)||'progress';const oldView=view;view=path.startsWith('review')?'review':'progress';if(oldView!==view)window.scrollTo(0,0);
- $('progress-view').classList.toggle('hidden',view!=='progress');$('review-view').classList.toggle('hidden',view!=='review');$('nav-progress').classList.toggle('active',view==='progress');$('nav-review').classList.toggle('active',view==='review');
- if(view==='review'){let id=path.split('/')[1]||selectedId||db.games[0]?.id;if(id&&id!==current?.summary.id)openGame(id);else if(current)showPosition();else $('review-content').classList.add('hidden')}
+function navigate(force=false){
+ let path=location.hash.slice(1)||'progress';const oldView=view;view=path.startsWith('review')?'review':path.startsWith('openings')?'openings':'progress';if(oldView!==view)window.scrollTo(0,0);
+ for(const name of ['progress','review','openings']){$(name+'-view').classList.toggle('hidden',view!==name);$('nav-'+name).classList.toggle('active',view===name)}
+ if(view==='review'){let [,rid,p]=path.split('/'),id=rid||selectedId||db.games[0]?.id,inspect=Number(p)||0;if(id&&id!==current?.summary.id)openGame(id,inspect);else if(current){if(p){ply=Math.max(0,Math.min(current.moves.length,inspect));showBefore=true}showPosition()}else $('review-content').classList.add('hidden')}
+ else if(view==='openings')loadOpenings(force===true);
  else renderProgress();
 }
+const hosted=location.hostname==='pofadder11.github.io';
+function dataUrl(path,force=false){return hosted&&force?path+'?refresh='+Date.now():path}
+function syncIsStale(){const s=db.sync||{};return !!s.last_success&&Date.now()-Date.parse(s.last_success)>90*60*1000}
 function statusText(){
  const s=db.sync||{};if(s.state==='error'||s.state==='partial')return 'Sync issue · '+(s.error||'see logs');
- if(s.last_success)return 'Synced '+new Date(s.last_success).toLocaleString();
+ if(s.last_success){const age=Math.max(0,Math.floor((Date.now()-Date.parse(s.last_success))/60000)),relative=age<1?'just now':age<60?age+'m ago':Math.floor(age/60)+'h '+age%60+'m ago';return (syncIsStale()?'Sync overdue · ':'Synced ')+relative}
  return 'PGN archive · '+db.games.length+' games';
 }
+function refreshStatus(){
+ const s=db.sync||{};
+ $('sync-status').textContent=statusText();$('sync-status').title=s.last_success?'Last success: '+new Date(s.last_success).toLocaleString():statusText();
+ $('sync-status').classList.toggle('sync-status-stale',syncIsStale()||s.state==='error'||s.state==='partial');
+ $('sync-detail').textContent=db.games.length+' analysed games · '+(s.last_success?'Last successful sync: '+new Date(s.last_success).toLocaleString():'No API sync recorded.')+(s.last_attempt?' · Last attempt: '+new Date(s.last_attempt).toLocaleString():'')+(s.error?' · '+s.error:'');
+ $('sync-note').textContent=local?'Start a local sync to import completed games, or reload already published data.':hosted?'Scheduled hourly at minute 17 (GitHub may delay runs). To force a new import, open GitHub, choose Run workflow → Run workflow on main. Return here after the run finishes and reload published data.': 'This is an offline or static archive. Reload published data to check for available updates.';
+ $('sync-github').classList.toggle('hidden',!hosted);$('sync-local').classList.toggle('hidden',!local);
+}
 async function loadIndex(force=false){
- try{const r=await fetch('data/index.json',{cache:'no-store'});if(!r.ok)throw Error('Archive missing');const t=await r.text();if(t===lastIndex&&!force)return;lastIndex=t;db=JSON.parse(t);
+ try{const r=await fetch(dataUrl('data/index.json',force),{cache:'no-store'});if(!r.ok)throw Error('Archive missing');const t=await r.text();if(t===lastIndex&&!force){refreshStatus();return true}lastIndex=t;db=JSON.parse(t);
   const users=[...new Set(db.games.map(g=>g.username))],categories=[...new Set(db.games.map(g=>g.category))],profiles=[...new Set(db.games.map(g=>g.profile))];
   selectOptions('player',users.map(u=>[u,u]));selectOptions('category',[['all','All'],...categories.map(c=>[c,c[0].toUpperCase()+c.slice(1)])]);selectOptions('profile',profiles.map(p=>[p,p]));selectOptions('pace',[['all','All'],...[...new Set(db.games.map(g=>g.time_control))].map(tc=>[tc,tc])]);
-  $('sync-status').textContent=statusText();$('sync-status').title=statusText();populateGamePicker();navigate();
- }catch(e){$('sync-status').textContent='Archive unavailable';$('kpis').innerHTML='<p class="empty">Unable to load the local archive; start the dashboard server using the README.</p>'}
+  refreshStatus();populateGamePicker();navigate(force);return true;
+ }catch(e){$('sync-status').textContent='Archive unavailable';if(!db.games.length)$('kpis').innerHTML='<p class="empty">Unable to load the archive. Reload published data or check the workflow logs.</p>';return false}
 }
 async function checkLocal(){
- try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok||!r.headers.get('Content-Type')?.includes('application/json'))throw Error();const s=await r.json();local=true;$('sync-now').disabled=s.running||s.offline;$('sync-now').textContent=s.running?'Syncing…':s.offline?'Offline':'Sync now';$('sync-status').textContent=s.running?s.message:statusText()}catch(e){local=false;$('sync-now').disabled=true;$('sync-now').title='Static deployment; refresh via scheduled workflow or local service.'}
+ if(hosted||location.protocol==='file:'){local=false;refreshStatus();return}
+ try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok||!r.headers.get('Content-Type')?.includes('application/json'))throw Error();const s=await r.json();local=true;refreshStatus();$('sync-local').disabled=s.running||s.offline;$('sync-local').textContent=s.running?'Syncing…':s.offline?'Offline':'Start local sync';if(s.running)$('sync-detail').textContent=s.message}catch(e){local=false;refreshStatus()}
 }
-$('sync-now').onclick=async()=>{if(!local)return;$('sync-now').disabled=true;try{const r=await fetch('/api/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Sync failed');$('sync-status').textContent=d.message;setTimeout(checkLocal,1000)}catch(e){$('sync-status').textContent=e.message;$('sync-now').disabled=false}};
+$('sync-now').onclick=()=>{const panel=$('sync-panel'),opening=panel.classList.contains('hidden');panel.classList.toggle('hidden',!opening);$('sync-now').setAttribute('aria-expanded',String(opening));if(opening){refreshStatus();panel.scrollIntoView({block:'nearest'})}};
+$('sync-close').onclick=()=>{$('sync-panel').classList.add('hidden');$('sync-now').setAttribute('aria-expanded','false')};
+$('sync-local').onclick=async()=>{if(!local)return;$('sync-local').disabled=true;try{const r=await fetch('/api/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Sync failed');$('refresh-message').textContent=d.message;setTimeout(checkLocal,1000)}catch(e){$('refresh-message').textContent=e.message;$('sync-local').disabled=false}};
+$('reload-data').onclick=async()=>{const b=$('reload-data'),before=db.sync?.last_success;b.disabled=true;$('refresh-message').textContent='Checking the published archive…';const ok=await loadIndex(true);b.disabled=false;$('refresh-message').textContent=!ok?'Could not reload the archive. Try again.':before===db.sync?.last_success?'Archive reloaded; no newer successful sync has been published yet.':'New archive loaded · '+db.games.length+' games.'};
+initOpeningPage();
 ['player','category','pace','side','profile','sample','exclude'].forEach(id=>$(id).onchange=renderProgress);
 $('search').oninput=renderArchive;$('game-select').onchange=()=>location.hash='review/'+$('game-select').value;
 $('own-only').onchange=()=>{rows();showPosition()};$('flip').onclick=()=>{flipped=!flipped;showPosition()};$('before').onclick=()=>{showBefore=!showBefore;showPosition()};
@@ -175,5 +192,5 @@ function step(v){if(!current)return;ply=Math.max(0,Math.min(current.moves.length
 $('first').onclick=()=>step(0);$('prev').onclick=()=>step(ply-1);$('next').onclick=()=>step(ply+1);$('last').onclick=()=>step(current?.moves.length||0);
 document.addEventListener('keydown',e=>{if(view!=='review'||['INPUT','SELECT','TEXTAREA','BUTTON','A'].includes(document.activeElement?.tagName))return;if(e.key==='ArrowLeft'){e.preventDefault();step(ply-1)}if(e.key==='ArrowRight'){e.preventDefault();step(ply+1)}});
 $('method-toggle').onclick=()=>$('methodology').classList.toggle('hidden');
-window.addEventListener('hashchange',navigate);loadIndex(true).then(checkLocal);
+window.addEventListener('hashchange',()=>navigate());loadIndex(true).then(checkLocal);
 setInterval(async()=>{await loadIndex();await checkLocal()},30000);

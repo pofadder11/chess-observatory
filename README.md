@@ -2,7 +2,7 @@
 
 Independent, post-game chess analytics for **ttauell**. This project is not affiliated with Chess.com. It uses public completed-game data only; never consult the engine for an ongoing game.
 
-The archive is preloaded with **43 real rapid games** from the December 2026 PGN supplied by the player, analysed with **Stockfish 17.1 Lite WASM, 30,000 nodes per position**. The last two rapid games are included but can be excluded in the dashboard. Only the rapid games are included in this public repository. No fabricated evaluations are used.
+The archive is preloaded with **43 real rapid games** from the December 2026 PGN supplied by Hannes, analysed with **Stockfish 17.1 Lite WASM, 30,000 nodes per position**. The last two rapid games are included but can be excluded in the dashboard. The October archive contains no rapid games. No fabricated evaluations are used.
 
 ## Quick start (macOS / Linux)
 
@@ -18,7 +18,7 @@ python evaluator.py serve --user ttauell --categories rapid
 
 Open http://127.0.0.1:8765 in your browser. The dashboard remains private on your computer. Keep the terminal running while you want automatic updates; Ctrl+C stops the server.
 
-The Node dependency downloads the Stockfish package (~140 MB compressed), which is why the initial install may take a minute. The project uses its single-threaded Lite WASM engine, pinned to 17.1. Stockfish is GPL-licensed; its package is installed from npm and is not redistributed in this archive. You can use native Stockfish with `--engine "/path/to/stockfish"`, but compare matching analysis profiles when you change engine or node budget.
+The node dependency downloads the Stockfish package (~140 MB compressed), which is why the initial install may take a minute. The project uses its single-threaded Lite WASM engine, pinned to 17.1. Stockfish is GPL-licensed; its package is installed from npm and is not redistributed in this archive. You can use native Stockfish with `--engine "/path/to/stockfish"`, but compare matching analysis profiles when you change engine or node budget.
 
 Windows PowerShell: replace the virtual environment activation with `.\.venv\Scripts\Activate.ps1` (if needed, run `.\.venv\Scripts\python.exe` directly). Everything else is the same.
 
@@ -30,7 +30,7 @@ The initial archive and interface are already present: only Python is needed to 
 python3 -m http.server 8765 --bind 127.0.0.1 --directory web
 ```
 
-Open http://127.0.0.1:8765. This viewer cannot automatically fetch or analyse new games. A self-contained local snapshot can also be generated with `python make_snapshot.py` and opened directly in a desktop browser.
+Open http://127.0.0.1:8765. This viewer cannot automatically fetch or analyse new games. The companion self-contained HTML snapshot can also be opened directly in a browser without a web server.
 
 ### Sync behaviour
 
@@ -47,7 +47,7 @@ export CHESS_CONTACT="your-email@example.com"
 python evaluator.py serve --user ttauell --interval 300
 ```
 
-Set `--interval 900` for 15-minute checks, `--months 6` to backfill more months, `--categories rapid,blitz` to add blitz, and `--port 8766` to change the dashboard port. Avoid extremely frequent polling. Manual `Sync now` is available on the local full service. The dashboard automatically checks its data every 30 seconds.
+Set `--interval 900` for 15-minute checks, `--months 6` to backfill more months, `--categories rapid,blitz` to add blitz, and `--port 8766` to change the dashboard port. Avoid extremely frequent polling. Manual `Refresh → Start local sync` is available on the local full service. The dashboard automatically checks its data every 30 seconds.
 
 ### Import / sync manually
 
@@ -62,11 +62,11 @@ Each completed game is keyed by its PGN game link (or an immutable PGN content h
 
 ## Optional unattended GitHub setup
 
-The supplied `.github/workflows/sync.yml` checks for new games hourly (at minute 23 UTC), analyses missing games, and commits the updated data. It can be triggered manually. Create a **private** GitHub repository and push this entire folder including dotfiles. Under Settings > Actions > General, allow workflow read/write permissions if necessary. Then open Actions > Refresh completed-game analyses > Run workflow. Set a repository variable `CHESS_CONTACT` if you want an identifiable API contact.
+The supplied `.github/workflows/sync.yml` checks for new games hourly (at minute 17 UTC), analyses missing games, and commits the updated data. It can be triggered manually. This specific deployment uses the public repository `pofadder11/chess-observatory`. If adapting the project, choose the visibility you are comfortable with before uploading game data. Under Settings > Actions > General, allow workflow read/write permissions if necessary. Then open Actions > Refresh completed-game analyses > Run workflow. Set a repository variable `CHESS_CONTACT` if you want an identifiable API contact.
 
 GitHub Free private repositories have an included monthly compute allowance, so monitor Actions usage. Public standard runners are free, but the repository and your analysis would then be public. The schedule is subject to Actions delays, API availability, and account limits; this is not a real-time webhook. A workflow that encounters API or engine errors commits the status and marks the run failed. The previous good analysis remains available.
 
-**Hosted dashboard:** This public repository is configured to publish the `web` directory through GitHub Pages after each sync. Enable Settings > Pages > Source: GitHub Actions and trigger the workflow. The dashboard and the game analysis are public. Private Pages availability depends on your GitHub plan. With a private repo, keep the dashboard local (pull the newest changes and serve the web folder) or choose a private hosting alternative. The public repository includes the automated workflow.
+**Hosted dashboard:** The existing public GitHub Pages deployment uses Settings > Pages > Source: GitHub Actions. Its workflow publishes the `web` directory after each analysis run. If adapting this project for private use, remove the publish job and serve the archive locally or choose a private hosting alternative.
 
 ## What the dashboard measures
 
@@ -119,3 +119,9 @@ To erase the analysis, back up then remove web/data/games and run `python evalua
 python -m unittest discover -s tests
 node --check web/app.js
 ```
+
+### Openings and on-demand refresh
+
+The Openings tab groups completed games by side and early moves, not only ECO labels. Compare opening accuracy, score rate, capped engine evaluation after Black's tenth move, opening major errors, and early middlegame accuracy (moves 11–15). Recent change compares the five newest games with the preceding five within an opening family, requiring at least three in each window; use matching engine profiles and be cautious with small samples. Opening decisions are derived from existing analysis in `web/data/openings.json` every time the index is rebuilt (no additional engine analysis). The training queue prioritises decisions with repeated slips and high expected-score loss. Challenges replay actual recorded opponent replies; engine suggestions aren't automatically an exhaustive list of good moves. First practice attempts are saved in local browser storage, not in GitHub.
+
+On GitHub Pages, the **Refresh** menu shows the last sync, warns after 90 minutes without success, and provides **Run sync on GitHub** and **Reload published data**. The former opens GitHub Actions: choose **Run workflow → Run workflow** with `main` selected, then reload the dashboard after the run's publish job succeeds. A public static site cannot securely start an authenticated GitHub workflow by itself, and no access token is embedded. The cron schedule is minute 17 of each hour; GitHub can delay or drop schedules, so a manual run is always available. A locally served dashboard also offers **Start local sync**.

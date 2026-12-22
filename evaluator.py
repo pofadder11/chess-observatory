@@ -168,6 +168,8 @@ def rebuild_index(extra=None):
             for r in game['moves']:
                 wr.writerow(dict(r,game_id=g['id'],date=g['date'],opponent=g['opponent'],is_player=r['side']==g['color'],pv=' '.join(r['pv']),tags=';'.join(r['tags']),eval_before_white_cp=r['eval_before']['cp'],eval_after_white_cp=r['eval_after']['cp'],mate_after_white=r['eval_after']['mate'],profile=g['profile']))
     os.replace(DATA/'moves.csv.tmp',DATA/'moves.csv')
+    from opening_data import build
+    build(DATA, games)
     return len(games)
 def api_months(months):
     now=utcnow(); y,m=now.year,now.month
