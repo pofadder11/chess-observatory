@@ -99,14 +99,28 @@ function displayScore(obj,sign=1){
  return signed(sign*obj.cp/100,2);
 }
 function clampEval(obj,sign){return Math.max(-8,Math.min(8,obj.cp*sign/100))}
-const glyph={K:'♚',Q:'♛',R:'♜',B:'♝',N:'♞',P:'♟',k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
+// Original vector pieces: no Unicode chess glyphs or platform emoji fonts.
+const pieceShapes={
+ P:'<circle cx="32" cy="19" r="9"/><path d="M26 27h12c-1 7 1 13 8 18H18c7-5 9-11 8-18Z"/>',
+ R:'<path d="M13 12h9v8h5v-8h10v8h5v-8h9v13l-6 5-2 15H21l-2-15-6-5Z"/><path d="M19 30h26" fill="none" data-detail="1"/>',
+ N:'<path d="M17 45c1-9 6-16 16-21-3 1-7 3-10 6l-10-3-1-7 11-9 3-5 6 5c12-2 20 9 20 24v10Z"/><path d="M24 17l2-1M38 18c6 5 8 12 8 21" fill="none" data-detail="1"/>',
+ B:'<circle cx="32" cy="9" r="4"/><path d="M32 13c-6 5-12 11-12 19 0 4 3 7 7 8l-7 5h24l-7-5c4-1 7-4 7-8 0-8-6-14-12-19Z"/><path d="m37 20-7 10" fill="none" data-detail="1"/>',
+ Q:'<path d="M12 19l11 10 1-16 8 14 8-14 1 16 11-10-7 22 2 4H17l2-4Z"/><circle cx="12" cy="16" r="3.7"/><circle cx="24" cy="10" r="3.7"/><circle cx="40" cy="10" r="3.7"/><circle cx="52" cy="16" r="3.7"/><path d="M21 35h22" data-detail="1" fill="none"/>',
+ K:'<path d="M29 5h6v6h7v6h-7v9h-6v-9h-7v-6h7Z"/><path d="M32 26C23 11 11 20 14 31c2 7 9 9 10 14h16c1-5 8-7 10-14 3-11-9-20-18-5Z"/><path d="M32 26v13M23 36h18" data-detail="1" fill="none"/>'
+};
+function pieceMarkup(p){
+ if(!p)return '';
+ const type=p.toUpperCase(),shape=pieceShapes[type];if(!shape)return '';
+ const white=p===type,fill=white?'#fff8e9':'#243143',outline=white?'#263749':'#eff4f7';
+ return '<svg class="chess-piece '+(white?'white':'black')+'" data-piece="'+p+'" viewBox="0 0 64 64" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><g fill="'+fill+'" stroke="'+outline+'" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'+shape+'<path d="M18 45h28l4 6H14Z"/><rect x="12" y="51" width="40" height="6" rx="2"/></g></svg>';
+}
 function fenMap(fen){
  let result={};fen.split(' ')[0].split('/').forEach((row,i)=>{let col=0;for(const p of row){if(/[1-8]/.test(p))col+=Number(p);else{result['abcdefgh'[col]+(8-i)]=p;col++}}});return result;
 }
 function showPosition(){
  if(!current)return;const g=current.summary,row=ply?current.moves[ply-1]:null,fen=ply?(showBefore?row.before_fen:row.fen):current.initial_fen;
  const map=fenMap(fen),black=(g.color==='black')!==flipped,files=black?'hgfedcba':'abcdefgh',ranks=black?[1,2,3,4,5,6,7,8]:[8,7,6,5,4,3,2,1];
- let markup='';for(const [i,r] of ranks.entries())for(const [j,f] of [...files].entries()){let sq=f+r,p=map[sq],highlight=row&&(sq===row.uci.slice(0,2)||sq===row.uci.slice(2,4))&&!showBefore;const cls=(i+j)%2?'dark':'light';markup+='<div class="square '+cls+(highlight?' highlight':'')+'" title="'+sq+'"><span class="piece '+(p&&p===p.toUpperCase()?'white':'black')+'">'+(glyph[p]||'')+'</span>'+(j===0?'<span class="coord rank">'+r+'</span>':'')+(i===7?'<span class="coord file">'+f+'</span>':'')+'</div>'}
+ let markup='';for(const [i,r] of ranks.entries())for(const [j,f] of [...files].entries()){let sq=f+r,p=map[sq],highlight=row&&(sq===row.uci.slice(0,2)||sq===row.uci.slice(2,4))&&!showBefore;const cls=(i+j)%2?'dark':'light';markup+='<div class="square '+cls+(highlight?' highlight':'')+'" title="'+sq+'">' +pieceMarkup(p)+(j===0?'<span class="coord rank">'+r+'</span>':'')+(i===7?'<span class="coord file">'+f+'</span>':'')+'</div>'}
  $('board').innerHTML=markup;$('board').setAttribute('aria-label','Position '+(ply?(showBefore?'before ':'after ')+row.san:'at start')+'; '+(black?'Black':'White')+' orientation.');
  let obj=ply?(showBefore?row.eval_before:row.eval_after):g.start_eval,sign=g.color==='white'?1:-1;
  let playerEval=clampEval(obj,sign);$('eval-fill').style.height=(50+50*playerEval/8)+'%';$('eval-fill').style.background=colors.teal;$('eval-text').textContent=displayScore(obj,sign);

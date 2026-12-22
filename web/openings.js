@@ -115,7 +115,7 @@ function buildPracticeQueue(){
 function drawPracticeBoard(fen,side,uci=''){
  const map=fenMap(fen),black=side==='black',files=black?'hgfedcba':'abcdefgh',ranks=black?[1,2,3,4,5,6,7,8]:[8,7,6,5,4,3,2,1];let html='';
  for(const [i,r] of ranks.entries())for(const [j,f] of [...files].entries()){
-  const sq=f+r,p=map[sq],hl=uci&&(sq===uci.slice(0,2)||sq===uci.slice(2,4));html+='<div class="square '+((i+j)%2?'dark':'light')+(hl?' highlight':'')+'" title="'+sq+'"><span class="piece '+(p&&p===p.toUpperCase()?'white':'black')+'">'+(glyph[p]||'')+'</span>'+(j===0?'<span class="coord rank">'+r+'</span>':'')+(i===7?'<span class="coord file">'+f+'</span>':'')+'</div>';
+  const sq=f+r,p=map[sq],hl=uci&&(sq===uci.slice(0,2)||sq===uci.slice(2,4));html+='<div class="square '+((i+j)%2?'dark':'light')+(hl?' highlight':'')+'" title="'+sq+'">' +pieceMarkup(p)+(j===0?'<span class="coord rank">'+r+'</span>':'')+(i===7?'<span class="coord file">'+f+'</span>':'')+'</div>';
  }
  $('practice-board').innerHTML=html;$('practice-board').setAttribute('aria-label',(black?'Black':'White')+' perspective; '+(fen.split(' ')[1]==='w'?'White':'Black')+' to move');
 }
