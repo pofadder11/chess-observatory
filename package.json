@@ -1,0 +1,1 @@
+{"name":"chess-observatory","version":"1.0.0","private":true,"description":"Personal completed-game chess analytics","dependencies":{"stockfish":"17.1.0"}}
