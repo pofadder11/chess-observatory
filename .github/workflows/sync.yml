@@ -12,6 +12,7 @@ on:
       - "sync_gate.py"
       - "web/openings.js"
       - "web/puzzles.js"
+      - "web/training.js"
       - "web/puzzle_capture.js"
       - "tests/**"
       - "requirements.txt"
@@ -62,8 +63,9 @@ jobs:
           python -m unittest discover -s tests -p 'test_lichess_stats.py'
           node --check web/openings.js
           node --check web/app.js
+          node --check web/training.js
           node --check web/puzzle_capture.js
-          node --test tests/test_puzzles.cjs tests/test_puzzle_capture.cjs
+          node --test tests/test_puzzles.cjs tests/test_puzzle_capture.cjs tests/test_training.cjs
       - name: Fetch and analyse only completed games
         id: sync
         if: steps.gate.outputs.should_sync == 'true'

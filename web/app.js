@@ -162,11 +162,12 @@ async function openGame(id,inspectPly=0){
 }
 function navigate(force=false){
  acceptPuzzleCaptureLink();
- let path=location.hash.slice(1)||'progress';const oldView=view;view=path.startsWith('review')?'review':path.startsWith('openings')?'openings':path.startsWith('puzzles')?'puzzles':'progress';if(oldView!==view)window.scrollTo(0,0);
- for(const name of ['progress','review','openings','puzzles']){$(name+'-view').classList.toggle('hidden',view!==name);$('nav-'+name).classList.toggle('active',view===name)}
+ let path=location.hash.slice(1)||'progress';const oldView=view;view=path.startsWith('review')?'review':path.startsWith('openings')?'openings':path.startsWith('puzzles')?'puzzles':path.startsWith('training')?'training':'progress';if(oldView!==view)window.scrollTo(0,0);
+ for(const name of ['progress','review','openings','puzzles','training']){$(name+'-view').classList.toggle('hidden',view!==name);$('nav-'+name).classList.toggle('active',view===name)}
  if(view==='review'){let [,rid,p]=path.split('/'),id=rid||selectedId||db.games[0]?.id,inspect=Number(p)||0;if(id&&id!==current?.summary.id)openGame(id,inspect);else if(current){if(p){ply=Math.max(0,Math.min(current.moves.length,inspect));showBefore=true}showPosition()}else $('review-content').classList.add('hidden')}
  else if(view==='openings')loadOpenings(force===true);
  else if(view==='puzzles'){loadPuzzlePage(force===true);scrollStagedPuzzleCapture()}
+ else if(view==='training')loadTraining(force===true);
  else renderProgress();
 }
 const hosted=location.hostname==='pofadder11.github.io';
@@ -202,6 +203,7 @@ $('sync-local').onclick=async()=>{if(!local)return;$('sync-local').disabled=true
 $('reload-data').onclick=async()=>{const b=$('reload-data'),before=db.sync?.last_success;b.disabled=true;$('refresh-message').textContent='Checking the published archive…';const ok=await loadIndex(true);b.disabled=false;$('refresh-message').textContent=!ok?'Could not reload the archive. Try again.':before===db.sync?.last_success?'Archive reloaded; no newer successful sync has been published yet.':'New archive loaded · '+db.games.length+' games.'};
 initOpeningPage();
 initPuzzlePage();
+trainInit();
 ['player','category','pace','side','profile','sample','exclude'].forEach(id=>$(id).onchange=renderProgress);
 $('search').oninput=renderArchive;$('game-select').onchange=()=>location.hash='review/'+$('game-select').value;
 $('own-only').onchange=()=>{rows();showPosition()};$('flip').onclick=()=>{flipped=!flipped;showPosition()};$('before').onclick=()=>{showBefore=!showBefore;showPosition()};
