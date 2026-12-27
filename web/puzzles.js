@@ -15,7 +15,8 @@ const puzzleAliases={
  rating_after:['ratingafter','myrating','playerrating','newrating','userrating'],
  mode:['mode','puzzlemode','type'],
  attempt_id:['attemptid','recordid'],
- date_precision:['dateprecision']
+ date_precision:['dateprecision'],
+ observed_at:['observedat']
 };
 function puzzleValue(obj,field){
  const keys=puzzleAliases[field];for(const [k,v] of Object.entries(obj))if(keys.includes(puzzleNorm(k)))return v;
@@ -57,7 +58,8 @@ function puzzleRecord(raw){
  if(!puzzleModes.includes(mode))mode='unknown';
  const rec={date:puzzleDate(field('date')),puzzle_id:id,result:puzzleOutcome(field('result')),difficulty:puzzleNum(field('difficulty'),'Difficulty'),themes,time_seconds:puzzleSeconds(field('time_seconds'),'Your time'),target_seconds:puzzleSeconds(field('target_seconds'),'Target time',.1),rating_after:puzzleNum(field('rating_after'),'Rating after'),mode};
  const explicit=String(field('attempt_id')??'').trim();
- rec.date_precision=field('date_precision')==='day'||/^\d{4}-\d{2}-\d{2}$/.test(String(field('date')??'').trim())?'day':'datetime';
+ rec.date_precision=field('date_precision')==='observed'?'observed':field('date_precision')==='day'||/^\d{4}-\d{2}-\d{2}$/.test(String(field('date')??'').trim())?'day':'datetime';
+ if(field('observed_at'))rec.observed_at=puzzleDate(field('observed_at'));
  rec.attempt_id=explicit?explicit.slice(0,2500):'row:'+JSON.stringify([rec.date,rec.puzzle_id,rec.result,rec.difficulty,rec.time_seconds,rec.target_seconds,rec.rating_after,rec.mode,rec.themes]);
  return rec;
 }
@@ -85,10 +87,10 @@ const puzzleRate=rs=>rs.length?100*rs.filter(r=>r.result==='pass').length/rs.len
 const puzzleMed=values=>{const xs=values.filter(Number.isFinite).sort((a,b)=>a-b);if(!xs.length)return null;const m=Math.floor(xs.length/2);return xs.length%2?xs[m]:(xs[m-1]+xs[m])/2};
 function puzzleGroups(rows,fn){const m=new Map();for(const r of rows){const k=fn(r);if(k==null)continue;if(!m.has(k))m.set(k,[]);m.get(k).push(r)}return m;}
 function puzzleThemeGroups(rows){const m=new Map();for(const r of rows)for(const t of new Set(r.themes)){if(!m.has(t))m.set(t,[]);m.get(t).push(r)}return [...m].sort((a,b)=>b[1].filter(r=>r.result==='fail').length-a[1].filter(r=>r.result==='fail').length||b[1].length-a[1].length||a[0].localeCompare(b[0]));}
-function puzzleSort(rows){return [...rows].sort((a,b)=>Date.parse(b.date)-Date.parse(a.date))}
+function puzzleSort(rows){return [...rows].sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)||(Date.parse(b.observed_at||b.date)-Date.parse(a.observed_at||a.date)))}
 function puzzleLink(id){return /^\d{1,15}$/.test(id)?'https://www.chess.com/puzzles/problem/'+id:null;}
 function puzzleModeName(mode){return ({rated:'Rated',custom:'Custom',rush:'Rush',daily:'Daily',unknown:'Unspecified'})[mode]||'Unspecified';}
-const puzzleDateDisplay=r=>r.date_precision==='day'?new Date(r.date).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):new Date(r.date).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'});
+const puzzleDateDisplay=r=>r.date_precision==='observed'?'Captured '+new Date(r.date).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'}):r.date_precision==='day'?new Date(r.date).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):new Date(r.date).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'});
 const puzzlePcent=v=>v==null?'—':fmt(v)+'%';
 const puzzleTime=v=>v==null?'—':fmt(v,1)+'s';
 function puzzleSetStatus(msg,error=false){$('puzzle-import-status').textContent=msg;$('puzzle-import-status').classList.toggle('negative',error)}
@@ -109,6 +111,57 @@ function puzzleImport(rawRows){
  puzzleSetStatus(added+' added · '+duplicates+' duplicates skipped · '+errors.length+' rejected.'+(errors.length?' '+errors.slice(0,3).join(' '):''),errors.length>0);
  renderPuzzleAnalysis();return errors.length===0;
 }
+let stagedPuzzleCapture=[],captureScrollPending=false;
+function puzzleImportInput(text){
+ const s=String(text??'').trim();
+ if(s.startsWith('{')){let doc;try{doc=JSON.parse(s)}catch{throw Error('Invalid JSON.');}if(doc?.source==='chess-observatory-capture'){stagePuzzleCapture(doc);return}}
+ puzzleImport(parsePuzzleRows(s));
+}
+function stagePuzzleCapture(doc){
+ if(doc?.source!=='chess-observatory-capture'||doc.version!==1||!Array.isArray(doc.attempts)||doc.attempts.length>100)throw Error('Unrecognised or oversized capture batch.');
+ const records=[],known=new Set(puzzleAttempts.map(r=>r.attempt_id));let rejected=0;
+ for(const raw of doc.attempts){try{const r=puzzleRecord(raw);const duplicate=known.has(r.attempt_id);known.add(r.attempt_id);records.push({r,duplicate})}catch{rejected++}}
+ stagedPuzzleCapture=records;
+ const add=records.filter(x=>!x.duplicate),passed=add.filter(x=>x.r.result==='pass').length;
+ const skipped=Number.isSafeInteger(doc.skipped)&&doc.skipped>0?Math.min(doc.skipped,100):0;
+ const message=typeof doc.message==='string'?doc.message.slice(0,300):'';
+ $('capture-review-summary').textContent=add.length+' new · '+passed+' passed · '+(add.length-passed)+' failed · '+(records.length-add.length)+' duplicates · '+(skipped+rejected)+' unrecognised or rejected.'+(message?' '+message:'');
+ $('capture-review-rows').innerHTML=records.map(({r,duplicate},i)=>'<tr class="'+(duplicate?'capture-duplicate':'')+'"><td><input type="checkbox" data-capture-index="'+i+'" aria-label="Include captured row '+(i+1)+'" '+(duplicate?'disabled':'checked')+'></td><td>'+esc(puzzleDateDisplay(r))+'</td><td>'+esc(r.puzzle_id?'#'+r.puzzle_id:'—')+'</td><td><span class="puzzle-outcome '+r.result+'">'+(r.result==='pass'?'Passed':'Failed')+'</span>'+(duplicate?' · duplicate':'')+'</td><td>'+fmt(r.difficulty,0)+'</td><td>'+puzzleTime(r.time_seconds)+'</td><td>'+esc(r.themes.join('; ')||'—')+'</td></tr>').join('');
+ $('capture-review-save').disabled=!add.length;$('puzzle-capture-review').classList.remove('hidden');
+ captureScrollPending=true;scrollStagedPuzzleCapture();
+}
+function scrollStagedPuzzleCapture(){
+ if(captureScrollPending&&!$('puzzles-view').classList.contains('hidden')){captureScrollPending=false;requestAnimationFrame(()=>$('puzzle-capture-review').scrollIntoView({block:'start',behavior:'smooth'}))}
+}
+function acceptPuzzleCaptureLink(){
+ if(!location.hash.startsWith('#puzzles-import='))return false;
+ const payload=location.hash.slice('#puzzles-import='.length);
+ // Fragments aren't sent to the server. Remove the transfer data immediately
+ // so it isn't retained in the visible address or copied by accident.
+ history.replaceState(null,'','#puzzles');
+ try{if(payload.length>85000)throw Error('Capture link is too large. Use the clipboard import.');stagePuzzleCapture(JSON.parse(decodeURIComponent(payload)))}
+ catch(e){puzzleSetStatus('Could not read capture: '+e.message,true)}
+ return true;
+}
+function initPuzzleCaptureUI(){
+ const code=$('capture-code'),message=$('capture-copy-status');
+ const copy=async (value,kind)=>{
+  code.value=value;
+  try{await navigator.clipboard.writeText(value);message.textContent=kind+' copied.';code.classList.add('hidden')}
+  catch{code.classList.remove('hidden');code.focus();code.select();message.textContent='Select and copy the code below manually.'}
+ };
+ const bookmark=puzzleBookmarklet();
+ $('capture-copy-bookmarklet').onclick=()=>copy(bookmark,'Capture bookmark');
+ $('capture-drag').href=bookmark;$('capture-drag').onclick=e=>{e.preventDefault();copy(bookmark,'Capture bookmark')};
+ $('capture-copy-shortcut').onclick=()=>copy(puzzleShortcutScript(),'Shortcut script');
+ $('capture-review-save').onclick=()=>{
+  const rows=[...$('capture-review-rows').querySelectorAll('input:checked')].map(e=>stagedPuzzleCapture[Number(e.dataset.captureIndex)]?.r).filter(Boolean);
+  if(!rows.length){puzzleSetStatus('Select at least one new attempt.',true);return}
+  if(puzzleImport(rows)){$('puzzle-capture-review').classList.add('hidden');stagedPuzzleCapture=[];captureScrollPending=false;$('puzzle-paste').value='';$('puzzle-import-status').scrollIntoView({block:'nearest'})}
+ };
+ $('capture-review-cancel').onclick=()=>{$('puzzle-capture-review').classList.add('hidden');stagedPuzzleCapture=[]};
+ acceptPuzzleCaptureLink();
+}
 function puzzleDownload(name,type,value){const url=URL.createObjectURL(new Blob([value],{type})),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function puzzleDateInput(){const d=new Date(),localTime=new Date(d.getTime()-d.getTimezoneOffset()*60000);$('puzzle-date').value=localTime.toISOString().slice(0,16)}
 function initPuzzlePage(){
@@ -121,11 +174,12 @@ function initPuzzlePage(){
    if(puzzleImport([row])){['puzzle-id','puzzle-difficulty','puzzle-themes','puzzle-time','puzzle-target'].forEach(id=>$(id).value='');puzzleDateInput()}
   }catch(e){puzzleSetStatus(e.message,true)}
  };
- $('puzzle-import-paste').onclick=()=>{try{puzzleImport(parsePuzzleRows($('puzzle-paste').value))}catch(e){puzzleSetStatus(e.message,true)}};
- $('puzzle-file').onchange=async()=>{const f=$('puzzle-file').files[0];if(!f)return;try{if(f.size>5*1024*1024)throw Error('Choose a file smaller than 5 MB.');puzzleImport(parsePuzzleRows(await f.text()))}catch(e){puzzleSetStatus(e.message,true)}finally{$('puzzle-file').value=''}};
+ $('puzzle-import-paste').onclick=()=>{try{puzzleImportInput($('puzzle-paste').value)}catch(e){puzzleSetStatus(e.message,true)}};
+ $('puzzle-file').onchange=async()=>{const f=$('puzzle-file').files[0];if(!f)return;try{if(f.size>5*1024*1024)throw Error('Choose a file smaller than 5 MB.');puzzleImportInput(await f.text())}catch(e){puzzleSetStatus(e.message,true)}finally{$('puzzle-file').value=''}};
  $('puzzle-template').onclick=()=>puzzleDownload('chess-puzzle-attempt-template.csv','text/csv;charset=utf-8','date,puzzle_id,result,difficulty,themes,time_seconds,target_seconds,rating_after,mode,attempt_id\n');
  $('puzzle-export').onclick=()=>puzzleDownload('chess-puzzle-attempts.json','application/json',JSON.stringify({version:1,attempts:puzzleAttempts},null,2));
  ['puzzle-filter-mode','puzzle-filter-sample','puzzle-filter-theme'].forEach(id=>$(id).onchange=renderPuzzleAnalysis);
+ initPuzzleCaptureUI();
  renderPuzzleAnalysis();
 }
 async function loadPuzzlePage(force=false){
@@ -155,7 +209,7 @@ function renderPuzzleAnalysis(){
  const pass=rs.filter(r=>r.result==='pass'),fail=rs.filter(r=>r.result==='fail'),recent=rs.slice(0,20),prior=rs.slice(20,40),rate=puzzleRate(rs),delta=prior.length>=10?puzzleRate(recent)-puzzleRate(prior):null;
  const passDifficulty=puzzleMed(pass.map(r=>r.difficulty)),failDifficulty=puzzleMed(fail.map(r=>r.difficulty)),passTime=puzzleMed(pass.map(r=>r.time_seconds)),failTime=puzzleMed(fail.map(r=>r.time_seconds));
  $('puzzle-kpis').innerHTML=metric('Recorded attempts',rs.length,pass.length+' passed · '+fail.length+' failed')+metric('Solve rate',puzzlePcent(rate),delta==null?'Need at least 30 attempts to compare':signed(delta)+' pp vs preceding window',delta==null?'':delta>0?'positive':delta<0?'negative':'')+metric('Passed difficulty',fmt(passDifficulty,0),'Median · '+pass.filter(r=>r.difficulty!=null).length+' rated puzzles')+metric('Failed difficulty',fmt(failDifficulty,0),'Median · '+fail.filter(r=>r.difficulty!=null).length+' rated puzzles');
- const asc=[...rs].reverse(),labels=asc.map(r=>new Date(r.date).toLocaleDateString(undefined,{month:'short',day:'numeric'})),outcomes=asc.map(r=>r.result==='pass'?100:0);
+ const asc=[...rs].reverse(),labels=asc.map(r=>(r.date_precision==='observed'?'Captured ':'')+new Date(r.date).toLocaleDateString(undefined,{month:'short',day:'numeric',...(r.date_precision==='day'?{timeZone:'UTC'}:{})})),outcomes=asc.map(r=>r.result==='pass'?100:0);
  setChart('puzzle-rate-chart',[{data:outcomes,color:colors.muted,width:1},{data:rolling(outcomes,20),color:colors.teal,width:3,points:false}],{labels,min:0,max:100,tick:v=>fmt(v,0)+'%'});
  setChart('puzzle-difficulty-chart',[{data:asc.map(r=>r.result==='pass'?r.difficulty:null),color:colors.teal},{data:asc.map(r=>r.result==='fail'?r.difficulty:null),color:colors.amber}],{labels});
  const bands=[...puzzleGroups(rs,r=>r.difficulty==null?null:Math.floor(r.difficulty/200)*200)].sort((a,b)=>a[0]-b[0]);
