@@ -7,7 +7,10 @@ on:
       - ".github/workflows/sync.yml"
       - "evaluator.py"
       - "opening_data.py"
+      - "puzzle_stats.py"
+      - "sync_gate.py"
       - "web/openings.js"
+      - "web/puzzles.js"
       - "tests/**"
       - "requirements.txt"
       - "package.json"
@@ -16,7 +19,7 @@ on:
       - "web/style.css"
       - "web/app.js"
   schedule:
-    - cron: '17 * * * *'
+    - cron: '7,22,37,52 * * * *'
 concurrency:
   group: chess-observatory-sync
   cancel-in-progress: false
@@ -26,45 +29,64 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      should_sync: ${{ steps.gate.outputs.should_sync }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - name: Skip redundant scheduled imports
+        id: gate
+        run: python3 sync_gate.py
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.should_sync == 'true'
         with:
           python-version: '3.12'
           cache: pip
       - uses: actions/setup-node@v4
+        if: steps.gate.outputs.should_sync == 'true'
         with:
           node-version: '22'
           cache: npm
-      - run: python -m pip install -r requirements.txt
-      - run: npm ci --ignore-scripts
-      - name: Test opening data calculations
+      - if: steps.gate.outputs.should_sync == 'true'
+        run: python -m pip install -r requirements.txt
+      - if: steps.gate.outputs.should_sync == 'true'
+        run: npm ci --ignore-scripts
+      - name: Test opening and puzzle data calculations
+        if: steps.gate.outputs.should_sync == 'true'
         run: |
           python -m unittest discover -s tests -p 'test_opening_data.py'
+          python -m unittest discover -s tests -p 'test_puzzle_stats.py'
           node --check web/openings.js
           node --check web/app.js
+          node --test tests/test_puzzles.cjs
       - name: Fetch and analyse only completed games
         id: sync
+        if: steps.gate.outputs.should_sync == 'true'
         env:
           CHESS_CONTACT: ${{ vars.CHESS_CONTACT }}
         run: python evaluator.py sync --user ttauell --categories rapid --months 2 --nodes 30000
         continue-on-error: true
+      - name: Refresh public puzzle summary
+        if: steps.gate.outputs.should_sync == 'true'
+        env:
+          CHESS_CONTACT: ${{ vars.CHESS_CONTACT }}
+        run: python puzzle_stats.py --user ttauell
       - name: Persist archive and sync status
+        if: steps.gate.outputs.should_sync == 'true'
         run: |
           git config user.name "Chess Observatory"
           git config user.email "actions@users.noreply.github.com"
           git add web/data
           if ! git diff --cached --quiet; then
-            git commit -m "Refresh completed chess games"
+            git commit -m "Refresh completed chess games and puzzle summary"
             git push
           fi
       - name: Report API or engine failures
         if: steps.sync.outcome == 'failure'
         run: exit 1
   publish:
-    if: ${{ always() && needs.sync.result != 'cancelled' }}
+    if: ${{ always() && needs.sync.result != 'cancelled' && needs.sync.outputs.should_sync == 'true' }}
     needs: sync
     permissions:
       contents: read
@@ -77,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          ref: main
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

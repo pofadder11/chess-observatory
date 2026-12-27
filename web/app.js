@@ -161,10 +161,11 @@ async function openGame(id,inspectPly=0){
  }catch(e){if(seq===requestSeq)$('review-loading').textContent='Could not open game: '+e.message;}
 }
 function navigate(force=false){
- let path=location.hash.slice(1)||'progress';const oldView=view;view=path.startsWith('review')?'review':path.startsWith('openings')?'openings':'progress';if(oldView!==view)window.scrollTo(0,0);
- for(const name of ['progress','review','openings']){$(name+'-view').classList.toggle('hidden',view!==name);$('nav-'+name).classList.toggle('active',view===name)}
+ let path=location.hash.slice(1)||'progress';const oldView=view;view=path.startsWith('review')?'review':path.startsWith('openings')?'openings':path.startsWith('puzzles')?'puzzles':'progress';if(oldView!==view)window.scrollTo(0,0);
+ for(const name of ['progress','review','openings','puzzles']){$(name+'-view').classList.toggle('hidden',view!==name);$('nav-'+name).classList.toggle('active',view===name)}
  if(view==='review'){let [,rid,p]=path.split('/'),id=rid||selectedId||db.games[0]?.id,inspect=Number(p)||0;if(id&&id!==current?.summary.id)openGame(id,inspect);else if(current){if(p){ply=Math.max(0,Math.min(current.moves.length,inspect));showBefore=true}showPosition()}else $('review-content').classList.add('hidden')}
  else if(view==='openings')loadOpenings(force===true);
+ else if(view==='puzzles')loadPuzzlePage(force===true);
  else renderProgress();
 }
 const hosted=location.hostname==='pofadder11.github.io';
@@ -180,7 +181,7 @@ function refreshStatus(){
  $('sync-status').textContent=statusText();$('sync-status').title=s.last_success?'Last success: '+new Date(s.last_success).toLocaleString():statusText();
  $('sync-status').classList.toggle('sync-status-stale',syncIsStale()||s.state==='error'||s.state==='partial');
  $('sync-detail').textContent=db.games.length+' analysed games · '+(s.last_success?'Last successful sync: '+new Date(s.last_success).toLocaleString():'No API sync recorded.')+(s.last_attempt?' · Last attempt: '+new Date(s.last_attempt).toLocaleString():'')+(s.error?' · '+s.error:'');
- $('sync-note').textContent=local?'Start a local sync to import completed games, or reload already published data.':hosted?'Scheduled hourly at minute 17 (GitHub may delay runs). To force a new import, open GitHub, choose Run workflow → Run workflow on main. Return here after the run finishes and reload published data.': 'This is an offline or static archive. Reload published data to check for available updates.';
+ $('sync-note').textContent=local?'Start a local sync to import completed games, or reload already published data.':hosted?'Hourly sync target; GitHub checks four scheduler slots per hour and skips recent successful imports. GitHub may delay or drop scheduled runs. To force a new import, open GitHub, choose Run workflow → Run workflow on main. Return here after the run finishes and reload published data.': 'This is an offline or static archive. Reload published data to check for available updates.';
  $('sync-github').classList.toggle('hidden',!hosted);$('sync-local').classList.toggle('hidden',!local);
 }
 async function loadIndex(force=false){
@@ -199,6 +200,7 @@ $('sync-close').onclick=()=>{$('sync-panel').classList.add('hidden');$('sync-now
 $('sync-local').onclick=async()=>{if(!local)return;$('sync-local').disabled=true;try{const r=await fetch('/api/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Sync failed');$('refresh-message').textContent=d.message;setTimeout(checkLocal,1000)}catch(e){$('refresh-message').textContent=e.message;$('sync-local').disabled=false}};
 $('reload-data').onclick=async()=>{const b=$('reload-data'),before=db.sync?.last_success;b.disabled=true;$('refresh-message').textContent='Checking the published archive…';const ok=await loadIndex(true);b.disabled=false;$('refresh-message').textContent=!ok?'Could not reload the archive. Try again.':before===db.sync?.last_success?'Archive reloaded; no newer successful sync has been published yet.':'New archive loaded · '+db.games.length+' games.'};
 initOpeningPage();
+initPuzzlePage();
 ['player','category','pace','side','profile','sample','exclude'].forEach(id=>$(id).onchange=renderProgress);
 $('search').oninput=renderArchive;$('game-select').onchange=()=>location.hash='review/'+$('game-select').value;
 $('own-only').onchange=()=>{rows();showPosition()};$('flip').onclick=()=>{flipped=!flipped;showPosition()};$('before').onclick=()=>{showBefore=!showBefore;showPosition()};
