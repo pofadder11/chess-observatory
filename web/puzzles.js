@@ -16,7 +16,16 @@ const puzzleAliases={
  mode:['mode','puzzlemode','type'],
  attempt_id:['attemptid','recordid'],
  date_precision:['dateprecision'],
- observed_at:['observedat']
+ observed_at:['observedat'],
+ provider:['provider','platform'],
+ moves_correct:['movescorrect','correctmoves'],
+ moves_total:['movestotal','totalmoves'],
+ rating_delta:['ratingdelta','ratingchange'],
+ source:['source'],
+ source_order:['sourceorder'],
+ fen:['fen'],
+ solution:['solution'],
+ last_move:['lastmove']
 };
 function puzzleValue(obj,field){
  const keys=puzzleAliases[field];for(const [k,v] of Object.entries(obj))if(keys.includes(puzzleNorm(k)))return v;
@@ -51,16 +60,30 @@ function puzzleDate(v){
 }
 function puzzleRecord(raw){
  const field=k=>puzzleValue(raw,k);
- const id=String(field('puzzle_id')??'').trim();if(id&&!/^\d{1,15}$/.test(id))throw Error('Puzzle ID must be numeric or blank.');
+ const provider=String(field('provider')||'chess.com').toLowerCase().trim();
+ if(!['chess.com','lichess'].includes(provider))throw Error('Unknown puzzle platform.');
+ const id=String(field('puzzle_id')??'').trim();
+ if(id&&!(provider==='lichess'?/^[A-Za-z0-9]{5}$/:/^\d{1,15}$/).test(id))throw Error('Invalid puzzle ID for '+provider+'.');
  const t=field('themes'),themes=[...new Set((Array.isArray(t)?t:String(t??'').split(/[;|,]/)).map(x=>String(x).trim().toLowerCase()).filter(Boolean).map(x=>x.slice(0,80)))].slice(0,20);
  let mode=String(field('mode')??'unknown').trim().toLowerCase();
  if(['learning','unrated','custom puzzles'].includes(mode))mode='custom';if(['puzzle rush','puzzle_rush'].includes(mode))mode='rush';
  if(!puzzleModes.includes(mode))mode='unknown';
- const rec={date:puzzleDate(field('date')),puzzle_id:id,result:puzzleOutcome(field('result')),difficulty:puzzleNum(field('difficulty'),'Difficulty'),themes,time_seconds:puzzleSeconds(field('time_seconds'),'Your time'),target_seconds:puzzleSeconds(field('target_seconds'),'Target time',.1),rating_after:puzzleNum(field('rating_after'),'Rating after'),mode};
+ const rec={date:puzzleDate(field('date')),puzzle_id:id,result:puzzleOutcome(field('result')),difficulty:puzzleNum(field('difficulty'),'Difficulty'),themes,time_seconds:puzzleSeconds(field('time_seconds'),'Your time'),target_seconds:puzzleSeconds(field('target_seconds'),'Target time',.1),rating_after:puzzleNum(field('rating_after'),'Rating after'),mode,provider};
+ rec.moves_correct=puzzleNum(field('moves_correct'),'Correct moves',100);
+ rec.moves_total=puzzleNum(field('moves_total'),'Solution moves',100,1);
+ if([rec.moves_correct,rec.moves_total].some(v=>v!=null&&!Number.isInteger(v))||(rec.moves_correct!=null&&(rec.moves_total==null||rec.moves_correct>rec.moves_total)))throw Error('Invalid move counts.');
+ rec.rating_delta=puzzleNum(field('rating_delta'),'Rating change',1000,-1000);
+ rec.source_order=puzzleNum(field('source_order'),'Source order',1000000,0);
+ rec.source=String(field('source')||'').slice(0,100);
+ if(provider==='lichess'){
+  rec.fen=String(field('fen')||'').slice(0,200);
+  const solution=field('solution');rec.solution=Array.isArray(solution)?solution.filter(m=>typeof m==='string'&&/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(m)).slice(0,100):[];
+  rec.last_move=String(field('last_move')||'').slice(0,8);
+ }
  const explicit=String(field('attempt_id')??'').trim();
  rec.date_precision=field('date_precision')==='observed'?'observed':field('date_precision')==='day'||/^\d{4}-\d{2}-\d{2}$/.test(String(field('date')??'').trim())?'day':'datetime';
  if(field('observed_at'))rec.observed_at=puzzleDate(field('observed_at'));
- rec.attempt_id=explicit?explicit.slice(0,2500):'row:'+JSON.stringify([rec.date,rec.puzzle_id,rec.result,rec.difficulty,rec.time_seconds,rec.target_seconds,rec.rating_after,rec.mode,rec.themes]);
+ rec.attempt_id=explicit?explicit.slice(0,2500):'row:'+JSON.stringify([rec.date,rec.puzzle_id,rec.result,rec.difficulty,rec.time_seconds,rec.target_seconds,rec.rating_after,rec.mode,rec.themes,...(provider==='lichess'?[provider]:[])]);
  return rec;
 }
 function parsePuzzleRows(input){
@@ -87,8 +110,44 @@ const puzzleRate=rs=>rs.length?100*rs.filter(r=>r.result==='pass').length/rs.len
 const puzzleMed=values=>{const xs=values.filter(Number.isFinite).sort((a,b)=>a-b);if(!xs.length)return null;const m=Math.floor(xs.length/2);return xs.length%2?xs[m]:(xs[m-1]+xs[m])/2};
 function puzzleGroups(rows,fn){const m=new Map();for(const r of rows){const k=fn(r);if(k==null)continue;if(!m.has(k))m.set(k,[]);m.get(k).push(r)}return m;}
 function puzzleThemeGroups(rows){const m=new Map();for(const r of rows)for(const t of new Set(r.themes)){if(!m.has(t))m.set(t,[]);m.get(t).push(r)}return [...m].sort((a,b)=>b[1].filter(r=>r.result==='fail').length-a[1].filter(r=>r.result==='fail').length||b[1].length-a[1].length||a[0].localeCompare(b[0]));}
-function puzzleSort(rows){return [...rows].sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)||(Date.parse(b.observed_at||b.date)-Date.parse(a.observed_at||a.date)))}
-function puzzleLink(id){return /^\d{1,15}$/.test(id)?'https://www.chess.com/puzzles/problem/'+id:null;}
+function puzzleSort(rows){return [...rows].sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)||(Date.parse(b.observed_at||b.date)-Date.parse(a.observed_at||a.date))||((a.source===b.source&&a.source_order!=null&&b.source_order!=null)?b.source_order-a.source_order:0))}
+function puzzleProgress(rows){
+ const known=rows.filter(r=>r.moves_correct!=null&&r.moves_total!=null),failed=known.filter(r=>r.result==='fail');
+ return {known,failed,first:failed.filter(r=>r.moves_correct===0).length,bands:[...puzzleGroups(rows,r=>r.moves_total)].sort((a,b)=>a[0]-b[0])};
+}
+function lichessActivityRows(ndjson){
+ return String(ndjson).split(/\r?\n/).filter(l=>l.trim()).map(line=>{
+  const a=JSON.parse(line),p=a.puzzle;
+  if(!p||typeof a.win!=='boolean'||!Number.isSafeInteger(a.date)||!Array.isArray(p.themes)||!Array.isArray(p.solution)||typeof p.id!=='string'||!p.id||!Number.isFinite(p.rating))throw Error('Unexpected Lichess history format.');
+  return puzzleRecord({date:new Date(a.date).toISOString(),puzzle_id:p.id,result:a.win?'pass':'fail',difficulty:p.rating,themes:p.themes,provider:'lichess',source:'lichess-api',mode:'unknown',moves_total:Math.ceil(p.solution.length/2)||null,fen:p.fen,solution:p.solution,last_move:p.lastMove,attempt_id:'lichess:'+a.date+':'+p.id});
+ });
+}
+async function importLichessActivity(){
+ const input=$('lichess-token'),button=$('lichess-import'),status=$('lichess-status'),token=input.value.trim();
+ if(!token){status.textContent='Paste a read-only Lichess token first.';return}
+ input.value='';button.disabled=true;status.textContent='Checking the Lichess account…';
+ const headers={'Authorization':'Bearer '+token,'Accept':'application/json'};
+ const request=async(url,accept)=>{
+  const res=await fetch(url,{headers:{...headers,Accept:accept},cache:'no-store',credentials:'omit',redirect:'error'});
+  if(res.status===401||res.status===403)throw Error('Token rejected. Check that Read puzzle activity is enabled.');
+  if(res.status===429)throw Error('Lichess rate limit reached. Wait at least one minute before retrying.');
+  if(!res.ok)throw Error('Lichess request failed (HTTP '+res.status+').');
+  return res;
+ };
+ try{
+  const account=await (await request('https://lichess.org/api/account','application/json')).json();
+  if(String(account.id||account.username||'').toLowerCase()!=='slangui')throw Error('This token belongs to another account; expected slangui.');
+  status.textContent='Fetching latest puzzle history for '+account.username+'…';
+  const r=await request('https://lichess.org/api/puzzle/activity?max=1000','application/x-ndjson');
+  const rows=lichessActivityRows(await r.text());
+  $('puzzle-filter-provider').value='lichess';$('puzzle-filter-mode').value='all';$('puzzle-filter-theme').value='all';$('puzzle-filter-sample').value='all';
+  if(!rows.length){status.textContent='No puzzle activity returned for this account.';renderPuzzleAnalysis();return}
+  const success=puzzleImport(rows);
+  status.textContent=(success?'Received ':'Import incomplete: received ')+rows.length+' Lichess records. '+$('puzzle-import-status').textContent+' Token cleared.';
+ }catch(e){status.textContent=e instanceof TypeError?'Connection failed. Check your network and try again.':e.message}
+ finally{button.disabled=false}
+}
+function puzzleLink(id,provider='chess.com'){return provider==='lichess'?(/^[A-Za-z0-9]{5}$/.test(id)?'https://lichess.org/training/'+id:null):(/^\d{1,15}$/.test(id)?'https://www.chess.com/puzzles/problem/'+id:null);}
 function puzzleModeName(mode){return ({rated:'Rated',custom:'Custom',rush:'Rush',daily:'Daily',unknown:'Unspecified'})[mode]||'Unspecified';}
 const puzzleDateDisplay=r=>r.date_precision==='observed'?'Captured '+new Date(r.date).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'}):r.date_precision==='day'?new Date(r.date).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):new Date(r.date).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'});
 const puzzlePcent=v=>v==null?'—':fmt(v)+'%';
@@ -178,7 +237,9 @@ function initPuzzlePage(){
  $('puzzle-file').onchange=async()=>{const f=$('puzzle-file').files[0];if(!f)return;try{if(f.size>5*1024*1024)throw Error('Choose a file smaller than 5 MB.');puzzleImportInput(await f.text())}catch(e){puzzleSetStatus(e.message,true)}finally{$('puzzle-file').value=''}};
  $('puzzle-template').onclick=()=>puzzleDownload('chess-puzzle-attempt-template.csv','text/csv;charset=utf-8','date,puzzle_id,result,difficulty,themes,time_seconds,target_seconds,rating_after,mode,attempt_id\n');
  $('puzzle-export').onclick=()=>puzzleDownload('chess-puzzle-attempts.json','application/json',JSON.stringify({version:1,attempts:puzzleAttempts},null,2));
- ['puzzle-filter-mode','puzzle-filter-sample','puzzle-filter-theme'].forEach(id=>$(id).onchange=renderPuzzleAnalysis);
+ $('lichess-import').onclick=importLichessActivity;
+ $('lichess-token').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();importLichessActivity()}};
+ ['puzzle-filter-provider','puzzle-filter-mode','puzzle-filter-sample','puzzle-filter-theme'].forEach(id=>$(id).onchange=renderPuzzleAnalysis);
  initPuzzleCaptureUI();
  renderPuzzleAnalysis();
 }
@@ -200,7 +261,7 @@ function puzzleBar(label,items){
  return '<div class="puzzle-stat-row"><div class="phase-title"><span>'+esc(label)+'</span><span>'+puzzlePcent(rate)+'</span></div><div class="track"><div class="bar" style="width:'+Math.max(0,rate||0)+'%"></div></div><div class="comparison"><span>'+pass+' passed · '+(items.length-pass)+' failed</span><span>n='+items.length+'</span></div></div>';
 }
 function renderPuzzleAnalysis(){
- const mode=$('puzzle-filter-mode').value,base=puzzleSort(puzzleAttempts.filter(r=>mode==='all'||r.mode===mode));
+ const mode=$('puzzle-filter-mode').value,provider=$('puzzle-filter-provider').value,base=puzzleSort(puzzleAttempts.filter(r=>r.provider===provider&&(mode==='all'||r.mode===mode)));
  const tags=[...new Set(base.flatMap(r=>r.themes))].sort();selectOptions('puzzle-filter-theme',[['all','All themes'],...tags.map(t=>[t,t])]);
  const theme=$('puzzle-filter-theme').value,sample=$('puzzle-filter-sample').value;
  let rs=base.filter(r=>theme==='all'||r.themes.includes(theme));if(sample!=='all')rs=rs.slice(0,Number(sample));
@@ -216,6 +277,8 @@ function renderPuzzleAnalysis(){
  $('puzzle-bands').innerHTML=bands.map(([k,items])=>puzzleBar(k+'–'+(k+199),items)).join('')||'<p class="empty">Record puzzle difficulty to compare rating bands.</p>';
  const timed=rs.filter(r=>r.time_seconds!=null&&r.target_seconds>0),timing=[...puzzleGroups(timed,r=>{const v=r.time_seconds/r.target_seconds;return v<.5?0:v<=1?1:v<=2?2:3})].sort((a,b)=>a[0]-b[0]);
  $('puzzle-timing').innerHTML='<div class="pattern"><div><strong>Median solve time (passed)</strong><p>'+pass.filter(r=>r.time_seconds!=null).length+' timed passes</p></div><span class="delta">'+puzzleTime(passTime)+'</span></div><div class="pattern"><div><strong>Median time (failed)</strong><p>'+fail.filter(r=>r.time_seconds!=null).length+' timed fails</p></div><span class="delta">'+puzzleTime(failTime)+'</span></div>'+timing.map(([k,items])=>puzzleBar(['Under half target','Half to target','1–2× target','Over 2× target'][k],items)).join('')+(timing.length?'':'<p class="empty">Add target times for relative-speed analysis.</p>');
+ const progress=puzzleProgress(rs);
+ $('puzzle-progress').innerHTML=(progress.failed.length?'<div class="pattern"><div><strong>Failed before first correct move</strong><p>'+progress.first+' of '+progress.failed.length+' misses with recorded move progress</p></div><span class="delta">'+puzzlePcent(100*progress.first/progress.failed.length)+'</span></div>':'<p class="small muted">First-error move not available for this sample.</p>')+progress.bands.map(([k,items])=>puzzleBar(k+' solution move'+(k===1?'':'s'),items)).join('')+(progress.bands.length?'':'<p class="empty">No solution lengths supplied.</p>');
  const themes=puzzleThemeGroups(rs);
  $('puzzle-theme-rows').innerHTML=themes.map(([t,items])=>{const p=items.filter(r=>r.result==='pass').length;return '<tr><td>'+esc(t)+'</td><td>'+p+'</td><td>'+(items.length-p)+'</td><td>'+puzzlePcent(puzzleRate(items))+'</td></tr>'}).join('')||'<tr><td colspan="4" class="empty">No theme tags in this sample.</td></tr>';
  $('puzzle-theme-coverage').textContent=rs.filter(r=>r.themes.length).length+' of '+rs.length+' attempts have theme tags.';
@@ -229,13 +292,14 @@ function renderPuzzleAnalysis(){
  const hard=bands.filter(([,items])=>items.length>=5&&puzzleRate(items)<50).sort((a,b)=>puzzleRate(a[1])-puzzleRate(b[1]))[0];if(hard)ins.push('Difficulty band to consolidate: '+hard[0]+'–'+(hard[0]+199)+' ('+puzzlePcent(puzzleRate(hard[1]))+' solved).');
  const quick=timed.filter(r=>r.time_seconds/r.target_seconds<=.5),slower=timed.filter(r=>r.time_seconds/r.target_seconds>.5);
  if(quick.length>=5&&slower.length>=5&&puzzleRate(quick)<puzzleRate(slower)-10)ins.push('Very fast attempts have a lower success rate in this sample ('+puzzlePcent(puzzleRate(quick))+' vs '+puzzlePcent(puzzleRate(slower))+'). Try calculating the opponent’s reply before moving; compare within similar difficulty levels.');
+ if(progress.failed.length>=5&&progress.first/progress.failed.length>=.6)ins.push('Most recorded failures start on the first move ('+progress.first+' of '+progress.failed.length+'). Practise scanning forcing moves and defensive resources before committing; the underlying causes are not known without themes or positions.');
  if(fail.length)ins.push('For missed puzzles, replay the position without hints and identify the overlooked forcing move or defensive resource. Record the motif if known.');
  if(mode==='all'&&new Set(rs.map(r=>r.mode)).size>1)ins.push('Mixed puzzle modes have different scoring and time pressure; filter by mode before interpreting trends.');
  $('puzzle-insights').innerHTML=ins.map(x=>'<div class="insight">'+esc(x)+'</div>').join('');
  const seen=new Set(),miss=[];for(const r of rs){if(r.puzzle_id){if(seen.has(r.puzzle_id))continue;seen.add(r.puzzle_id)}if(r.result==='fail')miss.push(r)}
- $('puzzle-failed-list').innerHTML=miss.slice(0,12).map(r=>'<div class="moment"><div><strong>'+esc(r.themes.join(' · ')||'Missed puzzle')+'</strong><p>'+esc(puzzleDateDisplay(r))+' · difficulty '+fmt(r.difficulty,0)+(r.puzzle_id?' · #'+esc(r.puzzle_id):'')+'</p></div>'+(puzzleLink(r.puzzle_id)?'<a class="button-link secondary" target="_blank" rel="noopener noreferrer" href="'+puzzleLink(r.puzzle_id)+'">Replay ↗</a>':'<span class="subtle">No puzzle ID</span>')+'</div>').join('')||'<p class="empty">No failed puzzles in the selected sample.</p>';
+ $('puzzle-failed-list').innerHTML=miss.slice(0,12).map(r=>'<div class="moment"><div><strong>'+esc(r.themes.join(' · ')||'Missed puzzle')+'</strong><p>'+esc(puzzleDateDisplay(r))+' · difficulty '+fmt(r.difficulty,0)+(r.moves_correct!=null?' · '+r.moves_correct+'/'+r.moves_total+' correct moves':'')+(r.puzzle_id?' · #'+esc(r.puzzle_id):'')+'</p></div>'+(puzzleLink(r.puzzle_id,r.provider)?'<a class="button-link secondary" target="_blank" rel="noopener noreferrer" href="'+puzzleLink(r.puzzle_id,r.provider)+'">Replay ↗</a>':'<span class="subtle">No puzzle ID</span>')+'</div>').join('')||'<p class="empty">No failed puzzles in the selected sample.</p>';
  $('puzzle-record-count').textContent=rs.length+' matching · '+puzzleAttempts.length+' total on this device';
- $('puzzle-rows').innerHTML=rs.slice(0,250).map(r=>'<tr><td>'+esc(puzzleDateDisplay(r))+'</td><td>'+(puzzleLink(r.puzzle_id)?'<a target="_blank" rel="noopener noreferrer" href="'+puzzleLink(r.puzzle_id)+'">#'+esc(r.puzzle_id)+'</a>':'—')+'</td><td><span class="puzzle-outcome '+r.result+'">'+(r.result==='pass'?'Passed':'Failed')+'</span></td><td>'+fmt(r.difficulty,0)+'</td><td>'+esc(r.themes.join('; ')||'—')+'</td><td>'+puzzleTime(r.time_seconds)+'</td><td>'+esc(puzzleModeName(r.mode))+'</td><td><button class="secondary puzzle-delete" data-record="'+esc(r.attempt_id)+'">Remove</button></td></tr>').join('');
+ $('puzzle-rows').innerHTML=rs.slice(0,250).map(r=>'<tr><td>'+esc(puzzleDateDisplay(r))+'</td><td>'+(puzzleLink(r.puzzle_id,r.provider)?'<a target="_blank" rel="noopener noreferrer" href="'+puzzleLink(r.puzzle_id,r.provider)+'">#'+esc(r.puzzle_id)+'</a>':'—')+'</td><td><span class="puzzle-outcome '+r.result+'">'+(r.result==='pass'?'Passed':'Failed')+'</span></td><td>'+fmt(r.difficulty,0)+'</td><td>'+esc(r.themes.join('; ')||'—')+'</td><td>'+puzzleTime(r.time_seconds)+'</td><td>'+(r.moves_correct!=null?r.moves_correct+'/'+r.moves_total:(r.moves_total!=null?r.moves_total+' moves':'—'))+'</td><td>'+esc(puzzleModeName(r.mode))+'</td><td><button class="secondary puzzle-delete" data-record="'+esc(r.attempt_id)+'">Remove</button></td></tr>').join('');
  $('puzzle-rows').querySelectorAll('[data-record]').forEach(b=>b.onclick=()=>{if(!confirm('Remove this one recorded puzzle attempt from this device?'))return;if(puzzleSave(puzzleAttempts.filter(r=>r.attempt_id!==b.dataset.record))){puzzleSetStatus('Attempt removed.');renderPuzzleAnalysis()}});
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={puzzleRecord,parsePuzzleRows,puzzleRate,puzzleMed,puzzleThemeGroups,puzzleOutcome,puzzleSeconds,puzzleSort};
+if(typeof module!=='undefined'&&module.exports)module.exports={puzzleRecord,parsePuzzleRows,puzzleRate,puzzleMed,puzzleThemeGroups,puzzleOutcome,puzzleSeconds,puzzleSort,puzzleProgress,lichessActivityRows,puzzleLink};
