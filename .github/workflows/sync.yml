@@ -8,6 +8,7 @@ on:
       - "evaluator.py"
       - "opening_data.py"
       - "puzzle_stats.py"
+      - "lichess_stats.py"
       - "sync_gate.py"
       - "web/openings.js"
       - "web/puzzles.js"
@@ -58,6 +59,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'test_opening_data.py'
           python -m unittest discover -s tests -p 'test_puzzle_stats.py'
+          python -m unittest discover -s tests -p 'test_lichess_stats.py'
           node --check web/openings.js
           node --check web/app.js
           node --check web/puzzle_capture.js
@@ -74,6 +76,12 @@ jobs:
         env:
           CHESS_CONTACT: ${{ vars.CHESS_CONTACT }}
         run: python puzzle_stats.py --user ttauell
+      - name: Refresh Lichess puzzle history
+        if: steps.gate.outputs.should_sync == 'true'
+        env:
+          LICHESS_PUZZLE_TOKEN: ${{ secrets.LICHESS_PUZZLE_TOKEN }}
+          LICHESS_PUBLISH_ATTEMPTS: ${{ vars.LICHESS_PUBLISH_ATTEMPTS != 'false' && 'true' || 'false' }}
+        run: python lichess_stats.py
       - name: Persist archive and sync status
         if: steps.gate.outputs.should_sync == 'true'
         run: |

@@ -47,3 +47,11 @@ test('Lichess API records preserve theme, solution and timestamp without invente
  assert.deepEqual(puzzleRecord(r),r);
  assert.throws(()=>lichessActivityRows(JSON.stringify({...raw,win:'false'})));
 });
+test('synced attempt deduplicates against private imports without modifying either',()=>{
+ const {mergedPuzzleAttempts}=require('../web/puzzles.js');
+ const pub=[{attempt_id:'lichess:a',provider:'lichess',difficulty:1500}];
+ const local=[{attempt_id:'lichess:a',provider:'lichess',difficulty:1500,fen:'local record'},{attempt_id:'chesscom:a',provider:'chess.com'}];
+ const merged=mergedPuzzleAttempts(local,pub);
+ assert.equal(merged.length,2);assert.equal(merged[0].fen,'local record');
+ assert.equal(pub[0].fen,undefined);assert.equal(local.length,2);
+});
